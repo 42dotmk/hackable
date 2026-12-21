@@ -1,6 +1,10 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file gives agents the map of this repository (Claude Code, hai and
+any other; `AGENTS.md` is a symlink to it). The user-facing overview is
+`README.md` — keep the two in step and fix both when reality moves:
+commands that were renamed, tools that adopted something, "in progress"
+that finished, a project's README that appeared.
 
 ## What this is
 
@@ -17,21 +21,30 @@ It is not one codebase: each subdirectory is an **independent git repository** w
 | `htray/` | System tray + status bar overlay for X11 (XEmbed, single file) |
 | `hnd/` | Desktop notification daemon (org.freedesktop.Notifications over raw libdbus, single file) |
 | `hbg/` | Root-window background setter/rotator: cover-scales images from a directory onto each monitor, esetroot pixmap protocol, SIGUSR1 skips (single file, vendored stb_image) |
-| `hmenu/` | Rofi-style launcher (centered X11 window, item lists from shell commands, matching delegated to `fzf --filter`, single file) |
-| `hsm/` | Runit-style service supervisor (daemon `hsmd` + client `hsm`), in progress |
+| `hmenu/` | Rofi-style launcher (centered X11 window, item lists from shell commands, matching delegated to `fzf --filter`, single file), with the `hmenu-xbps`, `hmenu-pass`, `hmenu-askpass`, `hmenu-wifi` helpers |
+| `hsm/` | Runit-style service supervisor (daemon `hsmd` + client `hsm`), done: runit's on-disk protocols (`supervise/`, `sv` works) and, as pid 1, runit-init's stopit/reboot protocol — how hos boots. Tests live in hos (`vmtest.py` under qemu); no unit tests here |
 | `hml/` | Mail in one binary: IMAP/Maildir sync with mbsync-compatible on-disk state (shares `~/.mail` with mbsync), SMTP send with local delivery for `@hai` addresses (into `~/.mail/hai/<name>/`, hai's message bus), and a notmuch-style search index (`hml new`/`search`/`count`/`tags`, SQLite FTS5) |
 | `hstt/` | Speech-to-text dictation: hotkey-toggled mic recording, transcription by a pluggable engine (local whisper.cpp, or the OpenAI realtime API streamed over a websocket with live typing), types into the focused X11 window via XTEST; a `models[]` capability table in config.h says which model detects the end of speech |
 | `hweb/` | Vim-like WebKitGTK browser: one window per process, modal keys, request headers via a web-process extension, JS injection, events on stdout / commands on stdin or a per-window control socket driven by `hwebc` (chrome-dumper's automation surface: click/type/select/scroll/highlight/dump in `auto.js`, real synthesized mouse and key input, screenshots) |
 | `hai/` | Hackable AI: agentic loop + harness in C for any OpenAI-compatible model (tool calling, SSE), daemon `haid` + client `hai`, talks by voice through hstt and piper, conversations stored as mail (one Maildir per agent, `~/.mail/hai/<name>/`: inbox in `new/`, every session a thread in `cur/`; `hml send main@hai` starts a run, replies go to `user@hai`), child agents (`delegate` spawns a second haid with its own address and talks to it by mail), skills as markdown, `make check` tests |
 | `hos/` | The distribution: the hackable tools as a bootable live ISO (`make iso`, no sudo — root work runs in a user namespace). A rootfs from the Void repositories via xbps (`PACKAGES`, hos's own base list), hos's static C initramfs init (`init/`, finds the medium by label, loads drivers by modalias), its own boot scripts, gettys, boot menu (grub-mkrescue) and installer (`hos-install`); no void-mklive, dracut, base-system or runit-void. Sources on the ISO at `/usr/src/hackable` with binaries symlinked into `/bin`. Not in the root Makefile fan-out (network, minutes) |
+## Working in this repo
+
+- The subdirectories are git submodules, each its own repository on its own branch (`main`). A change to a tool is committed inside that subproject; the parent then records the new pin (`git add <project>`, commit) — `git status` here lists pins, not files, and the log is the known-good set. A submodule showing `+` means its checkout is ahead of the pin.
+- This parent repo holds no code: `README.md` (users), `CLAUDE.md` with `AGENTS.md` as its symlink (agents), the root `Makefile` fan-out, `.gitmodules`, and `.hai/` (hconf's memory directory for the agents working here).
+- Every subproject has a `CLAUDE.md` and all but `hai/` and `hos/` also have the `AGENTS.md` symlink to it; add the symlink when creating a project or touching one that lacks it.
+- `hai/` carries a Go port beside the C (`cmd/haid`, `cmd/hai`, `internal/`, `make go`, `make go-check`); the C binaries are what `~/.local/bin` points to until `make go-install`.
+- A directory's `.hai/skills/*.md` and `.hai/soul.md` are loaded by hai agents working there — put project-specific agent instructions there, not only in `CLAUDE.md`, when hai should have them.
+- Verify before claiming done: `make -C <project>` builds, `make -C <project> check` (or `test` for hed) runs its suite where it has one, and `clang-format -i` on touched files.
+
 ## Shared conventions
 
 All projects follow the same suckless-style ethos, so cross-project habits transfer:
 
 - Pure C11, minimal dependencies, `-pedantic -Wall -Wextra` builds that must stay warning-free — the compiler flags are the linter.
-- Configuration is compiled in: every project keeps its settings in a `config.h` included by the main source file (hed's is `src/config.h`). Changing structure means editing source and recompiling. Exception in progress: hmenu pilots `vendor/hconf.h`, a tiny shared reader that overlays values from `~/.config/hackable/<tool>.conf` onto the config.h defaults (env vars still win); validate with `<tool> --check`. hstt adopted it second (model/engine switching without a rebuild). If the pilot holds, the other tools adopt the same pattern.
+- Configuration is compiled in: every project keeps its settings in a `config.h` included by the main source file (hed's is `src/config.h`). Changing structure means editing source and recompiling. Three tools add an overlay: `hmenu` (the pilot), `hstt` and `hai` each carry a copy of `vendor/hconf.h` (plain copies, not a shared dependency), a tiny reader that overlays values from `~/.config/hackable/<tool>.conf` onto the config.h defaults (env vars still win); validate with `<tool> --check`. If the pilot holds, the other tools adopt the same pattern.
 - `make` builds, `make install` symlinks into `~/.local/bin` (no sudo), `make clean` cleans. The root `Makefile` fans these out across all projects (`make`, `make install`, `make <project>`); hed is the one exception — its symlink install target is `install-dev`, which the root makefile uses.
-- Only hed (`make test`), hterm (`make check`), hwm (`make check`, layout core only) and hai (`make check`) have test suites. The X11 projects are otherwise verified by running them (hwm and hweb can be driven under Xephyr; see their CLAUDE.md).
+- Test suites: hed (`make test`), hterm (`make check`), hwm (`make check`, layout core only), hai (`make check`, plus `make go-check` for the Go port); hsm's end-to-end test is hos's `vmtest.py` under qemu. The X11 projects are otherwise verified by running them (hwm and hweb can be driven under Xephyr; see their CLAUDE.md).
 - `vendor/stb_ds.h` is the shared dynamic-array vendored dependency where one is needed.
 - Prefer deleting features to adding flags; keep code small and readable. Formatting is uniform: every repo carries the same `.clang-format` (hed's — 4-space indent, attached braces, 160 columns, sorted includes; hed's `fmt` plugin runs plain `clang-format -i`), so run `clang-format -i` on files you touch.
 
